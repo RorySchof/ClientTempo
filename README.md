@@ -1,58 +1,101 @@
 # ClientTempo
 
-ClientTempo is a SaaS toolkit for real-estate agents. The application was developed in a private repository named RealtorFlow. This tree is the application.
+**ClientTempo** is a SaaS toolkit that helps real-estate agents turn unstructured day-to-day work—client emails, showing feedback, open-house notes, and property details—into structured drafts they can review and send.
 
-The marketing site is [clienttempo.com](https://www.clienttempo.com/). That site lives in a separate repository. This repository is the application.
+Agents spend a large share of their time rewriting the same kinds of messages and notes. ClientTempo provides dedicated workflows for those tasks, along with authentication, credit-based usage, billing, and email intake.
 
-## Workflows
+Live marketing site: [clienttempo.com](https://www.clienttempo.com/)
 
-The app includes five agent workflows:
+This repository is the **application**. The marketing website is maintained in a separate repository.
 
-1. **Client replies.** Turn one client email into a structured draft the agent reviews.
-2. **Showing notes.** Generate notes from a showing.
-3. **Open-house notes.** Generate notes from an open house.
-4. **Listing generation.** Draft a listing from the details the agent enters.
-5. **Real-estate Q&A.** Answer real-estate questions in the RealGPT chat.
+---
 
-Showing notes, open-house notes, and client replies also have inbound-email routes for Mailgun.
+## Core workflows
 
-## Stack
+| Workflow | What it does |
+| --- | --- |
+| **Client replies** | Turns an incoming client email into a structured draft (summary, coaching insight, action items, and reply text) for the agent to review. |
+| **Showing notes** | Converts showing feedback into an organized client update with sentiment, insights, and next steps. |
+| **Open-house notes** | Converts open-house visitor feedback into a seller-facing report and follow-up content. |
+| **Listing generation** | Drafts an MLS-style listing description from agent-provided property details, with optional character limits. |
+| **Real-estate Q&A (RealGPT)** | Provides a conversational chat interface for real-estate questions. |
 
-- Next.js (App Router) and React
-- TypeScript and JavaScript
-- Tailwind CSS
-- Clerk for sign-in
-- Stripe for subscriptions, the billing portal, and token purchases
-- Upstash Redis for application data, balances, and inbound-mail handling
-- Groq and OpenAI for generation
-- Mailgun for inbound email
+**Inbound email.** Client replies, showing notes, and open-house notes also accept forwarded mail through Mailgun webhooks. Agents can forward a message instead of pasting it into the form. The app resolves the user, runs the workflow’s generation path, saves the result in Redis, and emails a copy back to the agent.
+
+---
+
+## Technology stack
+
+### Frontend and application
+
+- **Next.js** (App Router)
+- **React**
+- **TypeScript** and **JavaScript**
+- **Tailwind CSS**
+
+### Authentication
+
+- **Clerk** — sign-in, sign-up, and protected application routes
+
+### Payments and billing
+
+- **Stripe** — Checkout for subscriptions and credit purchases, Customer Billing Portal for existing subscribers, and signed webhooks for plan and credit updates
+
+### Data and infrastructure
+
+- **Upstash Redis** — saved notes and listings, credit balances, inbound-email routing tokens, webhook/message idempotency, and usage event records
+
+### AI integrations
+
+- **OpenAI** and **Groq** — workflow-specific generation, with a provider switch per tool
+
+### Email
+
+- **Mailgun** — inbound webhook intake and outbound messages for email-driven workflows
+
+---
 
 ## Architecture
 
-The interface is a Next.js app. Authenticated pages use Clerk. Route handlers under `app/api` take chat requests, start Stripe Checkout, receive Stripe webhooks, and accept inbound Mailgun posts.
+ClientTempo is a full-stack SaaS application: authenticated UI, API route handlers, billing, metered credits, Redis persistence, AI generation, and inbound email processing.
 
-Generation for each workflow lives under `lib/`. Saved notes, listings, and credit balances go to Redis. Stripe webhooks update the plan and grant credits. The webhook verifies the `stripe-signature` header before it handles the event.
+### Application structure
 
-Each workflow reads its writing instructions at runtime from `prompts/local/`. Those files are not in Git.
+The app uses the Next.js App Router. Product pages live under `app/` (dashboard, each workflow, billing, pricing, and legal pages). Shared UI lives under `components/`. Domain logic—generation, storage, credits, Stripe helpers, and inbound email—lives under `lib/`.
 
-## Run it locally
+Authenticated pages call Clerk’s `auth.protect()` (and related helpers) so signed-out users cannot reach tools or billing. API handlers that spend credits go through shared auth helpers that load the user’s plan, credit balance, and inbound address context before generation runs.
 
-```bash
-npm install
-cp .env.example .env.local
-mkdir -p prompts/local
-cp prompts/examples/client-reply.txt prompts/local/client-reply.txt
-cp prompts/examples/showing-notes.txt prompts/local/showing-notes.txt
-cp prompts/examples/open-house-notes.txt prompts/local/open-house-notes.txt
-cp prompts/examples/listing.txt prompts/local/listing.txt
-cp prompts/examples/realgpt.txt prompts/local/realgpt.txt
-npm run dev
-```
+### API and server-side processing
 
-Open [http://localhost:3000](http://localhost:3000).
+Route handlers under `app/api/` handle:
 
-Fill `.env.local` with your own keys. `.env.example` lists the variable names only. Do not commit `.env.local`.
+- Chat and generation requests for each workflow
+- CRUD for saved notes and listings
+- Stripe Checkout, Billing Portal, and webhooks
+- Mailgun inbound posts for client replies, showing notes, and open-house notes
 
-Replace each copied file in `prompts/local/` with your own writing instructions before using the workflows. The files in `prompts/examples/` are placeholders so a fresh clone can build. They are not the production prompts. If a local file is missing, that workflow uses its placeholder and the model is told to answer `Prompt not configured.`
+Generation for each workflow is implemented in `lib/` (for example `lib/manual-input/`, `lib/showing-notes/`, `lib/open-house-notes/`, `lib/listing-generator/`, `lib/realgpt/`). Handlers authenticate the caller, check and consume credits, invoke the selected model provider, validate structured output where schemas apply, persist results to Redis, and refund credits if generation fails.
 
-`scripts/` contains manual checks for Stripe billing, credit safety, the usage ledger, and inbound mail. They are not wired to `npm test`. `npm run lint` runs ESLint.
+### Billing and credits
+
+Billing is Stripe-backed:
+
+- **Checkout** starts a subscription (Pro or Pro Plus) for new subscribers, or a one-time payment for credit top-ups
+- **Billing Portal** is used for existing subscribers to manage or change their plan
+- **Webhooks** verify the `stripe-signature` header, claim events once for idempotency, update Clerk plan metadata, and grant monthly or purchased credits
+
+Credits are stored in Redis as separate **monthly** and **purchased** balances. Consumption prefers the monthly bucket, then purchased. Failed generations refund to the bucket that was spent. Free users receive a calendar-month allowance; paid allowances are granted from paid Stripe invoices rather than a simple calendar refill.
+
+### Data persistence
+
+Upstash Redis holds application state: per-user note and listing collections, credit counters and grant markers, inbound-address token maps, Stripe and inbound-message idempotency keys, and a usage event ledger for model calls. Workflow stores normalize and validate records before write.
+
+### AI providers and prompts
+
+Each workflow can target OpenAI or Groq. Defaults and request-level provider selection are handled in the generation modules and API routes. Writing instructions are loaded at runtime from `prompts/local/` via `lib/prompts/loadPrompt.js`. Those files are gitignored. Tracked placeholders in `prompts/examples/` exist so a fresh clone can build; they are not the production prompts. If a local file is missing, the example placeholder is used and the model is instructed to answer `Prompt not configured.`
+
+### Inbound email
+
+Mailgun posts to dedicated inbound routes. Client-reply intake resolves the recipient to a user through a per-user inbound token (`rpl_<token>@…`). Showing and open-house inbound flows resolve the sender against Clerk. Handlers authenticate the webhook with a shared secret, dedupe messages where applicable, consume credits, run the workflow’s generation path, save the note to Redis, and email the result back to the agent.
+
+---
