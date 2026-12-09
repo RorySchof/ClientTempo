@@ -48,3 +48,8 @@ next-env.d.ts
 # temporary Groq usage measurement
 /tmp/
 tmp/groq-usage.jsonl
+
+# Playwright
+/test-results/
+/playwright-report/
+/playwright/.cache/
