@@ -6,7 +6,10 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "vitest run --exclude 'tests/e2e/**'",
+    "test:stripe": "node scripts/test-stripe-billing.mjs && node scripts/test-stripe-webhook-retry.mjs",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@clerk/nextjs": "^7.9.1",
@@ -28,6 +31,8 @@
     "eslint": "^9",
     "eslint-config-next": "16.3.8",
     "tailwindcss": "^4",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^4.1.12",
+    "@playwright/test": "^1.65.2"
   }
 }
